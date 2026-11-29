@@ -1,0 +1,49 @@
+{
+  "target": "https://conduit.bondaracademy.com",
+  "verifiedDate": "2026-11-29",
+  "timezone": "Asia/Calcutta",
+  "node": "v24.16.0",
+  "chromium": "159.0.8154.6",
+  "playwright": "1.65.1",
+  "typecheck": "passed",
+  "offlineFrameworkChecks": {
+    "passed": 12,
+    "failed": 0
+  },
+  "automatedScenarios": {
+    "total": 35,
+    "passed": 32,
+    "liveOrUI": 30,
+    "simulated": 2,
+    "unsupportedSkipped": 3,
+    "failed": 0
+  },
+  "shardAudit": {
+    "valid": true,
+    "totalTests": 35,
+    "shards": [
+      {
+        "shard": 1,
+        "durationMs": 75421.14,
+        "executed": 16,
+        "retries": 0
+      },
+      {
+        "shard": 2,
+        "durationMs": 57099.952,
+        "executed": 16,
+        "retries": 0
+      }
+    ],
+    "durationRatio": 1.3208617058031853,
+    "errors": []
+  },
+  "uiBuildSha256": "9e6ceeb944d3ccb0d6c999644478d2a91bc74d3ff5dc6768b69cca561904fdc7",
+  "workflowYaml": "syntax and basic structure checked; not dispatched on GitHub",
+  "limitations": [
+    "Chromium only",
+    "Local shards executed sequentially",
+    "No lockout threshold or token revocation contract verified",
+    "No service capacity benchmark or direct database verification"
+  ]
+}

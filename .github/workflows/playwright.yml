@@ -1,0 +1,177 @@
+name: Conduit shard-safe tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: Number of shards (pool must cover shards times workers)
+        type: choice
+        options: ['1', '2', '3', '4']
+        default: '2'
+      workers:
+        description: Workers on each runner
+        type: choice
+        options: ['1', '2']
+        default: '1'
+
+permissions:
+  contents: read
+
+# Serializes active workflow runs that use this repository's fixed account pool.
+# Other repositories and local runs must reserve separate accounts.
+concurrency:
+  group: conduit-test-account-pool
+  cancel-in-progress: false
+
+env:
+  CI: 'true'
+  BASE_URL: https://conduit.bondaracademy.com
+  API_URL: https://conduit-api.bondaracademy.com/api
+  SHARD_TOTAL: ${{ inputs.shards || '2' }}
+  WORKERS: ${{ inputs.workers || '1' }}
+  ACCOUNT_MODE: exclusive
+  RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+  CAPTURE_DIAGNOSTICS: 'false'
+
+jobs:
+  framework-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:framework
+
+  prepare:
+    needs: framework-checks
+    # Fork PRs receive static checks only; no secrets are exposed to their code.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      app_hash: ${{ steps.preflight.outputs.app_hash }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - id: matrix
+        name: Prepare shard matrix
+        run: node -e "const fs=require('node:fs'); const n=Number(process.env.SHARD_TOTAL); fs.appendFileSync(process.env.GITHUB_OUTPUT, 'matrix='+JSON.stringify({shard:Array.from({length:n},(_,i)=>i+1)})+'\n')"
+      - id: preflight
+        run: npm run preflight
+        env:
+          ACCOUNT_POOL_JSON: ${{ secrets.CONDUIT_ACCOUNT_POOL_JSON }}
+      - run: npm run plan
+        env:
+          EXPECTED_APP_SHA256: ${{ steps.preflight.outputs.app_hash }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            audit/plan.json
+            audit/preflight.json
+          retention-days: 7
+          if-no-files-found: error
+
+  shards:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      SHARD_INDEX: ${{ matrix.shard }}
+      EXPECTED_APP_SHA256: ${{ needs.prepare.outputs.app_hash }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Check build, account capacity and health on this runner
+        run: npm run preflight
+        env:
+          ACCOUNT_POOL_JSON: ${{ secrets.CONDUIT_ACCOUNT_POOL_JSON }}
+      - name: Execute partition
+        run: npx playwright test --shard=${{ matrix.shard }}/${{ env.SHARD_TOTAL }}
+        env:
+          ACCOUNT_POOL_JSON: ${{ secrets.CONDUIT_ACCOUNT_POOL_JSON }}
+      - name: Preserve partition evidence even on test failure
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            blob-report/shard-${{ matrix.shard }}.zip
+            audit/shard-${{ matrix.shard }}.json
+          retention-days: 7
+          if-no-files-found: error
+
+  merge-and-gate:
+    needs: [framework-checks, prepare, shards]
+    if: ${{ !cancelled() && needs.prepare.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: audit
+      - uses: actions/download-artifact@v8
+        if: ${{ !cancelled() }}
+        with:
+          pattern: shard-*-${{ github.run_id }}-${{ github.run_attempt }}
+          path: all-artifacts
+          merge-multiple: true
+      - name: Merge blob reports into HTML, JSON and JUnit
+        if: ${{ !cancelled() }}
+        run: npm run merge
+      - name: Verify all shards, exact coverage, outcomes and build identity
+        if: ${{ !cancelled() }}
+        run: npm run verify
+      - name: Require every upstream job to pass
+        if: ${{ !cancelled() }}
+        env:
+          CHECKS_RESULT: ${{ needs.framework-checks.result }}
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          SHARDS_RESULT: ${{ needs.shards.result }}
+        run: node -e "for (const k of ['CHECKS_RESULT','PREPARE_RESULT','SHARDS_RESULT']) if(process.env[k]!=='success') process.exitCode=1"
+      - name: Upload merged report and metrics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: consolidated-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: playwright-report/
+          retention-days: 7
+          if-no-files-found: error

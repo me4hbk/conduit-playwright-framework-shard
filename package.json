@@ -1,0 +1,30 @@
+{
+  "name": "conduit-shard-safe-playwright",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Conduit login tests with audited Playwright sharding and merged reports",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "setup:browser": "playwright install chromium",
+    "typecheck": "tsc --noEmit",
+    "preflight": "tsx scripts/preflight.ts",
+    "plan": "tsx scripts/plan.ts",
+    "test": "playwright test",
+    "test:ui": "playwright test --ui",
+    "test:smoke": "playwright test --grep @smoke",
+    "test:sharded": "tsx scripts/run-shards.ts",
+    "test:framework": "tsx --test checks/*.test.ts",
+    "merge": "playwright merge-reports --config merge.config.ts all-artifacts/blob-report",
+    "verify": "tsx scripts/verify-run.ts",
+    "report": "playwright show-report playwright-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "24.19.4",
+    "dotenv": "^18.0.10",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}
